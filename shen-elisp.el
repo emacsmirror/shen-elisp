@@ -13125,9 +13125,11 @@ write files."
   (if
       (and (eq (shen/value '*hush*) 'true) (eq Stream (shen/stoutput)))
       String
-    (if (shen/char-stream? Stream) (shen/write-string String Stream)
-      (shen/shen.write-chars String Stream
-			     (shen/shen.string->byte String 0) 1))))
+    (shen/if (shen/char-stream? Stream)
+	     (shen/write-string String Stream)
+	     (shen/shen.write-chars String Stream
+				    (shen/shen.string->byte String 0)
+				    1))))
 
 (defun shen/shen.string->byte (V7066 V7067)
   (ignore V7066 V7067)

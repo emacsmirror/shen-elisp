@@ -1,0 +1,121 @@
+===========================================
+Modifications required to support Shen 43.9
+===========================================
+
+:Home URL:
+:Project:
+:Created:  Wednesday, December 23 2026.
+:Author:  Pierre Rouleau <prouleau001@gmail.com>
+:Modified: 2026-12-23 08:41:12, by Pierre Rouleau.
+:Copyright: © 2026, Pierre Rouleau
+
+
+.. contents::  **Table of Contents**
+.. sectnum::
+
+.. ---------------------------------------------------------------------------
+
+
+1. Missing Functions in shen-elisp.el (5 Warnings)
+
+These 5 functions belong in shen-elisp-primitives.el (or as stubs if optional):
+
+====================== =================== =========================================
+Function               Category            What to Do in shen-elisp-primitives.el
+====================== =================== =========================================
+shen/char-stream?      New 43.9 Primitive  Return 'true if STREAM is a character stream
+                                           and 'false if it is a byte stream
+                                           (and ensure shen/open records stream type).
+
+shen/read-unit-string  New 43.9 Primitive  Read a single character from STREAM and
+                                           return it as a 1-character string (or "" at EOF).
+
+shen/write-string      New 43.9 Primitive  Write STRING to STREAM and return STRING.
+
+shen/shen.valvector    Optional Stub       Called only by shen.bytecode / shen.valvector in sys.kl
+                                           (used for optional bytecode/image saving);
+                                           stub it to signal shen/simple-error if unimplemented.
+
+shen/shen.lookup-func  Optional Stub       Called by shen.function / reader.kl when looking up
+                                           host-compiled function tables;
+                                           stub it or map it to symbol-function lookup for shen/<sym>.
+====================== =================== =========================================
+
+
+
+
+Between Shen 17 and Shen 43.9, Mark Tarver refactored several internal shen.*
+functions that your REPL and overlays call directly:
+
+• shen-elisp-overlays.el:32 (shen/shen.prhush): shen.prhush was
+  renamed/replaced in modern kernels (check writer.kl for shen.prhush or pr /
+  write-string).
+
+• shen-elisp-repl.el:179 (shen/shen.*signedfuncs*): Signed function tracking
+  moved into shen.*signedfuncs* via (shen/value 'shen.*signedfuncs*) (global
+  variables in Shen are stored in the global symbol table accessed via
+  value/set, not direct Elisp defvars).
+
+• shen-elisp-repl.el:261 (shen/compile called with 3 args): In Shen 43.9,
+  (compile F Input) takes 2 arguments ((shen/compile F Input)), whereas Shen
+  17 took 3 ((compile F Input Err)). Remove the 3rd argument.
+
+• shen-elisp-repl.el:262–272 (shen.toplevel, shen.update_history,
+  shen.retrieve-from-history-if-needed, shen.<st_input>): In Shen 43.9, the
+  REPL loop and history helpers in toplevel.kl were refactored (for instance,
+  shen.toplevel became shen.toplevel_loop / shen.read-evaluate-print, and
+  <st_input> changed to shen.<st_input> or shen.st_input). Inspecting
+  KLambda/toplevel.kl will show their exact 43.9 names.
+
+
+.. ---------------------------------------------------------------------------
+
+• In Shen 17, prolog.kl defined a helper (defun shen.valvector (V N) ...) and
+  reader.kl defined (defun shen.lookup-func (S) ...).
+
+• In Shen 43.9, Mark Tarver refactored prolog.kl and reader.kl (function now
+  calls fn, and shen.lazyderef uses <-address directly on the Prolog variable
+  vector), so shen.lookup-func and shen.valvector no longer exist in
+  KLambda/*.kl!
+
+• Because install/shen-elisp__install.el intercepts defun function and defun
+  shen.lazyderef and emits the old Shen 17 custom Elisp code, it generates
+  calls to those two removed functions.
+
+.. ---------------------------------------------------------------------------
+
+2. Three Subtle Semantic Mismatches in *performance-overrides* & *bugfix-overrides*
+
+While looking at lines 1391–1511, three existing Shen 17 overrides will break Shen 43.9 semantics if left unchanged:
+• hash (line 1394): Currently (defun shen/hash (N _Div) (sxhash N)). In Shen 43.9, (hash X Limit) must return a non-negative integer strictly less than Limit ((mod (sxhash N) _Div)), otherwise dict indexing in dict.kl / init.kl goes out of bounds!
+• shen.string->bytes (line 1391): Currently (string-to-list S). In Emacs Lisp, (string-to-list "é") returns Unicode code points ((233)), whereas Shen 43.9 expects UTF-8 bytes ((195 169)), i.e., (string-to-list (encode-coding-string S 'utf-8)).
+• untrack in *bugfix-overrides* (lines 1504–1511): That was a workaround for a Shen 17 bug fixed upstream years ago; in Shen 43.9 track.kl handles untrack properly (and shen.ps may have a different signature). Removing untrack from *bugfix-overrides* lets 43.9's native untrack run.
+• shen.<-dict (line 1434): In Shen 43.9, check KLambda/dict.kl to verify whether shen.<-dict raises (simple-error "value not found\n") directly or returns a frozen failure—your *dict-overrides* currently returns (shen/freeze (shen/simple-error "value not found")), which matches older Shen (thaw at call site), whereas Shen 43.9's dict.kl may expect an immediate error. (We can verify that right when the conformance tests run!)
+;; ---------------------------------------------------------------------------
+Yes—both bugs were present in the original Shen 17 version of shen-elisp (shen-elisp.org), meaning writing to a newly created output file never worked properly in the original port.
+
+How the Original Shen 17 Code Failed
+
+The literate-programming headers (;; [[file:shen-elisp.org::*Streams and I/O]]) show that shen/open, shen/close, and shen/write-byte came directly from Aditya Siram's original shen-elisp.org. In that code, opening a new file for output failed in three cascading steps:
+1. (open "file.txt" out) returned t instead of a buffer: Because (setq-local shen/shen-buffer 't) was the final form in the 'out branch, shen/open returned the symbol t whenever the file wasn't already open in an Emacs buffer.
+2. (write-byte 65 S) crashed with a type error: Receiving S = t (neither a buffer nor a function), shen/write-byte fell through to its t fallback branch: (write-char (shen/stoutput) Byte). Because write-char expects (CHARACTER &optional STREAM) rather than (STREAM CHARACTER), passing the *stoutput* function as the first argument immediately triggered a wrong-type-argument characterp error.
+3. (close S) silently did nothing: Passing S = t to shen/close failed the (local-variable-p 'shen/shen-buffer Stream) check, leaving the newly created buffer unsaved and open in Emacs.
+The only case where shen/open returned a buffer in Shen 17 was when the file
+was already open in an Emacs buffer before open was called—and even then,
+shen/write-byte had the inverted (not (local-variable-p 'buffer-read-only S))
+check, so it failed to catch read-only buffers.
+
+
+
+.. ---------------------------------------------------------------------------
+.. links:
+
+
+.. ---------------------------------------------------------------------------
+
+..
+       Local Variables:
+       time-stamp-line-limit: 10
+       time-stamp-start: "^:Modified:[ \t]+\\\\?"
+       time-stamp-end:   "\\.$"
+       End:

@@ -136,69 +136,80 @@ writes to the echo area."
   (princ (format "%s\n" (shen/batch--format-value value))))
 
 (defun shen/batch--input-incomplete-p (input)
-  "Return non-nil if Shen source INPUT has unclosed parens or strings."
+  "Return non-nil if INPUT has unclosed parens, strings or block comments."
   (let ((len (length input))
         (i 0)
         (depth 0)
-        (in-string nil)
-        (escaped nil))
+        (comment-depth 0)
+        (in-string nil))
     (while (< i len)
-      (let ((ch (aref input i)))
+      (let ((ch (aref input i))
+            (next (and (< (1+ i) len) (aref input (1+ i)))))
         (cond
+         ;; Shen strings end at the next double quote.
          (in-string
-          (cond
-           (escaped (setq escaped nil))
-           ((= ch ?\\) (setq escaped t))
-           ((= ch ?\") (setq in-string nil))))
-         ((and (= ch ?\\) (< (1+ i) len) (= (aref input (1+ i)) ?\\))
-          ;; Skip Shen line comment through end of line.
-          (while (and (< i len) (/= (aref input i) ?\n))
+          (when (= ch ?\")
+            (setq in-string nil)))
+         ;; A block comment ends with *\.
+         ((and (> comment-depth 0) (= ch ?*) (eq next ?\\))
+          (setq comment-depth (1- comment-depth)
+                i (1+ i)))
+         ;; A line comment ends at a tab, newline or carriage return.
+         ((and (= ch ?\\) (eq next ?\\))
+          (while (and (< i len)
+                      (not (memq (aref input i) '(?\t ?\n ?\r))))
             (setq i (1+ i))))
+         ;; Block comments can be nested
+         ((and (= ch ?\\) (eq next ?*))
+          (setq comment-depth (1+ comment-depth)
+                i (1+ i)))
+         ((> comment-depth 0) nil)
          ((= ch ?\") (setq in-string t))
          ((= ch ?\() (setq depth (1+ depth)))
          ((= ch ?\)) (setq depth (max 0 (1- depth))))))
       (setq i (1+ i)))
-    (or in-string (> depth 0))))
+    (or in-string (> comment-depth 0) (> depth 0))))
 
 (defun shen/batch--parse-args (args)
   "Parse ARGS for the `eval' command.
-Return a plist (:hush :load :expr).  `-l FILE' loads a source file,
-`-e EXPR' (or a bare argument) evaluates an expression; `-q' sets hush."
+Return a plist (:hush :steps).  Steps preserve the order of `-l FILE',
+`-e EXPR' and bare expression arguments.  `-q' sets hush."
   (let ((hush nil)
-        (load-files nil)
-        (exprs nil))
+        (steps nil))
     (while args
       (let ((arg (pop args)))
         (cond
          ((string= arg "-q") (setq hush t))
          ((string= arg "-l")
           (unless args (user-error "Missing file argument for -l"))
-          (push (pop args) load-files))
+          (push (cons 'load (pop args)) steps))
          ((string= arg "-e")
           (unless args (user-error "Missing expression argument for -e"))
-          (push (pop args) exprs))
+          (push (cons 'expr (pop args)) steps))
          ((string-prefix-p "-" arg)
           (user-error "Unknown option: %s" arg))
-         (t (push arg exprs)))))
+         (t (push (cons 'expr arg) steps)))))
     (list :hush hush
-          :load (nreverse load-files)
-          :expr (nreverse exprs))))
+          :steps (nreverse steps))))
 
 (defun shen/batch-eval (args)
   "Run the `eval' command with ARGS."
   (let* ((opts (shen/batch--parse-args args))
          (hush (plist-get opts :hush))
-         (print-value nil))
+         (print-value nil)
+         (last-expr-value nil))
     (shen/batch--init hush)
-    (dolist (file (plist-get opts :load))
-      (shen/batch--eval-source (shen/batch--read-file file))
-      (shen/batch--flush-output))
-    (dolist (expr (plist-get opts :expr))
-      (shen/batch--eval-source expr)
+    (dolist (step (plist-get opts :steps))
+      (shen/batch--eval-source
+       (if (eq (car step) 'load)
+           (shen/batch--read-file (cdr step))
+         (cdr step)))
       (shen/batch--flush-output)
-      (setq print-value shen/batch--had-forms))
+      (when (eq (car step) 'expr)
+        (setq print-value shen/batch--had-forms
+              last-expr-value shen/batch--last-value)))
     (when (and print-value (not shen/batch--error))
-      (shen/batch--print-value shen/batch--last-value))
+      (shen/batch--print-value last-expr-value))
     (shen/batch--cleanup)
     (if shen/batch--error 1 0)))
 
@@ -212,6 +223,21 @@ Return a plist (:hush :load :expr).  `-l FILE' loads a source file,
   (shen/batch--cleanup)
   (if shen/batch--error 1 0))
 
+(defun shen/batch--read-line ()
+  "Read one line from stdin, or return nil at EOF."
+
+  (condition-case err
+      (read-from-minibuffer "")
+    (end-of-file nil)
+    ;; Supports Emacs < 28: Emacs changed the signal to end-of-file in Emacs 28.
+    ;; See: https://lists.libreplanet.org/archive/html/emacs-diffs/2020-08/msg00549.html
+    (error
+     (if (and noninteractive
+              (eq (car err) 'error)
+              (equal (cdr err) '("Error reading from stdin")))
+         nil
+       (signal (car err) (cdr err))))))
+
 (defun shen/batch-repl ()
   "Read Shen expressions from stdin until EOF and print their values.
 Accumulates lines while parentheses or strings remain open, and exits
@@ -220,9 +246,7 @@ cleanly with status 0 on EOF."
   (let ((pending ""))
     (catch 'eof
       (while t
-        (let ((line (condition-case nil
-                        (read-from-minibuffer "")
-                      (end-of-file nil))))
+        (let ((line (shen/batch--read-line)))
           (unless line
             (unless (string= (string-trim-right pending) "")
               (shen/batch--eval-source pending)
@@ -267,10 +291,12 @@ cleanly with status 0 on EOF."
          (t
           (shen/batch--princ-stderr (format "Unknown command: %s" (car args)))
           (kill-emacs 1)))
-      (user-error
+      ((user-error file-error)
        (shen/batch--princ-stderr (error-message-string err))
+       (shen/batch--cleanup)
        (kill-emacs 1)))))
 
+;; ---------------------------------------------------------------------------
 (provide 'shen-elisp-batch)
 
 ;;; shen-elisp-batch.el ends here

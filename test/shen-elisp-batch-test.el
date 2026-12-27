@@ -53,6 +53,22 @@
   (let ((res (shen-elisp-batch-test--run-full args stdin-file)))
     (cons (nth 0 res) (nth 1 res))))
 
+(defun shen-elisp-batch-test--cli-has-bignums-p ()
+  "Return non-nil if the Emacs used by the CLI supports bignums.
+Note: On Emacs<27.1, Emacs Lisp only supported fixed-width integers (fixnums)."
+  (let* ((configured (getenv "EMACS"))
+         (emacs (if (and configured (not (string= configured "")))
+                    configured
+                  "emacs")))
+    (with-temp-buffer
+      (let ((status
+             (call-process
+              emacs nil t nil "-Q" "--batch" "--eval"
+              "(princ (if (> (1+ most-positive-fixnum) most-positive-fixnum) \"yes\" \"no\"))")))
+        (unless (and (integerp status) (= status 0))
+          (error "Could not detect CLI Emacs bignum support: %s" status))
+        (string= (buffer-string) "yes")))))
+
 (ert-deftest shen-elisp-batch-eval-value ()
   (should (equal (shen-elisp-batch-test--run '("eval" "-e" "(+ 40 2)"))
                  '(0 . "42\n"))))
@@ -119,8 +135,12 @@
       (delete-directory dir t))))
 
 (ert-deftest shen-elisp-batch-bignums-and-integral-floats ()
-  (should (equal (shen-elisp-batch-test--run '("eval" "-e" "(+ 9007199254740993 0)"))
-                 '(0 . "9007199254740993\n")))
+  (should
+   (equal (shen-elisp-batch-test--run
+           '("eval" "-e" "(+ 9007199254740993 0)"))
+          (if (shen-elisp-batch-test--cli-has-bignums-p)
+              '(0 . "9007199254740993\n")
+            '(0 . "9007199254740992.0\n"))))
   (should (equal (shen-elisp-batch-test--run '("eval" "-e" "(integer? 4.0)"))
                  '(0 . "true\n")))
   (should (equal (shen-elisp-batch-test--run '("eval" "-e" "(integer? 4.5)"))
@@ -146,6 +166,56 @@
     (should (string= (nth 1 res) ""))
     (should (string-match-p "Unknown option: --bogus" (nth 2 res)))))
 
+
+;; --
+(ert-deftest shen-elisp-batch-repl-strings-and-comments ()
+  (let* ((dir (make-temp-file "shen-elisp-batch-" t))
+         (input (expand-file-name "input.txt" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file input
+            ;; A Shen string containing one backslash.
+            (insert "\"\\\"\n")
+            (insert "(+ 1 \\* ) *\\\n2)\n")
+            (insert "(+ 1 \\* outer \\* inner *\\ ) *\\\n2)\n"))
+          (should (equal (shen-elisp-batch-test--run '("repl") input)
+                         '(0 . "\\\n3\n3\n"))))
+      (delete-directory dir t))))
+
+(ert-deftest shen-elisp-batch-missing-file ()
+  (let* ((dir (make-temp-file "shen-elisp-batch-" t))
+         (file (expand-file-name "missing.shen" dir)))
+    (unwind-protect
+        (dolist (args (list (list "run" file)
+                            (list "eval" "-l" file)))
+          (let ((result (shen-elisp-batch-test--run-full args)))
+            (should (= (nth 0 result) 1))
+            (should (string= (nth 1 result) ""))
+            (should-not (string= (nth 2 result) ""))
+            (should-not (string-match-p "Debugger entered" (nth 2 result)))))
+      (delete-directory dir t))))
+
+(ert-deftest shen-elisp-batch-eval-option-order ()
+  (let* ((dir (make-temp-file "shen-elisp-batch-" t))
+         (file (expand-file-name "increment.shen" dir))
+         (set-expr "(set *cli-order* 41)"))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "(set *cli-order* (+ (value *cli-order*) 1))\n"))
+          (should
+           (equal (shen-elisp-batch-test--run
+                   (list "eval" "-e" set-expr "-l" file
+                         "-e" "(value *cli-order*)"))
+                  '(0 . "42\n")))
+          ;; A later load must not replace the last expression's value.
+          (should
+           (equal (shen-elisp-batch-test--run
+                   (list "eval" "-e" set-expr "-l" file))
+                  '(0 . "41\n"))))
+      (delete-directory dir t))))
+
+;; ---------------------------------------------------------------------------
 (provide 'shen-elisp-batch-test)
 
 ;;; shen-elisp-batch-test.el ends here
