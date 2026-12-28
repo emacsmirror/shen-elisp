@@ -184,7 +184,7 @@ This was done with the current directory set at the root of this repository:
 To learn more about Shen see the [[http://shenlanguage.org/learn-shen/index.html][the website]].
 
 ** Headless command-line interface
-~bin/shen-elisp~ runs Shen from a shell without starting an interactive Emacs
+The [[bin/shen-elisp][bin/shen-elisp]] shell script file runs Shen from a shell without starting an interactive Emacs
 session.  It requires Emacs 25.1 or later on ~PATH~ (or set ~EMACS~).
 
 #+BEGIN_EXAMPLE
@@ -200,6 +200,15 @@ also treated as an expression) and prints the value of the last ~-e~ expression.
 ~-q~ sets Shen's ~*hush*~ flag to suppress output written to ~*stoutput*~
 while leaving file streams writable.  ~repl~ exits cleanly with status 0 at
 stdin EOF.  With no arguments, expressions are read from stdin until EOF.
+
+*Note:* The [[bin/shen-elisp][bin/shen-elisp]] file is not installed by standard methods.
+
+   To install it in your environment you can copy it manually or
+   use the following command:
+
+   #+begin_src shell
+     wget https://raw.githubusercontent.com/pierre-rouleau/shen-elisp/refs/heads/master/bin/shen-elisp
+   #+end_src
 
 * Shen/Elisp FFI
 :PROPERTIES:
