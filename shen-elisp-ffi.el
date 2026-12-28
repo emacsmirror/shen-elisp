@@ -6,7 +6,7 @@
 ;; URL: https://github.com/pierre-rouleau/shen-elisp
 ;; Created   : Saturday, December 19 2026.
 ;; Version: 2.0
-;; Package-Version: 20261223.1149
+;; Package-Version: 20261227.2149
 ;; Keywords: languages, shen, elisp
 ;; Package-Requires: ((emacs "25.1"))
 ;; SPDX-License-Identifier: BSD-3-Clause
