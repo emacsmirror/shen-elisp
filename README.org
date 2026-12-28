@@ -201,14 +201,30 @@ also treated as an expression) and prints the value of the last ~-e~ expression.
 while leaving file streams writable.  ~repl~ exits cleanly with status 0 at
 stdin EOF.  With no arguments, expressions are read from stdin until EOF.
 
-*Note:* The [[bin/shen-elisp][bin/shen-elisp]] file is not installed by standard methods.
+*Note:* Standard installation methods do not install the
+[[bin/shen-elisp][bin/shen-elisp]] script.
 
-   To install it in your environment you can copy it manually or
-   use the following command:
+The script loads ~shen-elisp-primitives~, ~shen-elisp~, and
+~shen-elisp-batch~ from the parent of its own directory. Install these
+Emacs Lisp files first, then place the script in a ~bin~ subdirectory
+of that directory. Use a script and Lisp files from the same revision.
 
-   #+begin_src shell
-     wget https://raw.githubusercontent.com/pierre-rouleau/shen-elisp/refs/heads/master/bin/shen-elisp
-   #+end_src
+For example, if you used ~make install~ to install the Lisp files in
+~$HOME/.emacs.d/utils~, download the script from ~master~ as follows:
+
+#+begin_src shell
+  mkdir -p "$HOME/.emacs.d/utils/bin"
+  wget -O "$HOME/.emacs.d/utils/bin/shen-elisp" \
+    https://raw.githubusercontent.com/pierre-rouleau/shen-elisp/refs/heads/master/bin/shen-elisp
+  chmod +x "$HOME/.emacs.d/utils/bin/shen-elisp"
+  "$HOME/.emacs.d/utils/bin/shen-elisp" --version
+#+end_src
+
+This example assumes that the installed Lisp files also come from
+~master~. For another revision, download the script from that revision.
+
+Alternatively, use ~bin/shen-elisp~ directly from a repository clone.
+The clone preserves the required directory layout.
 
 * Shen/Elisp FFI
 :PROPERTIES:
