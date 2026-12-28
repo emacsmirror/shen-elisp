@@ -26,7 +26,16 @@ print_usage() {
 
    Print version of Shen.
 
-• Usage: %s repl
+• Usage: %s [-e] repl
+
+   Run an interactive Shen REPL implemented in Emacs Lisp.
+   The REPL supports the full Shen REPL history management.
+
+   - With the optional -e switch specified, the REPL is executed under
+     the control of rlwrap if it is available.  This provides
+     readline editing capabilities such as Ctrl-A to move to the
+     beginning of the line, Ctrl-E to the end of the line, etc...
+
 • Usage: %s run FILE
 • Usage: %s eval [-q] [-l FILE]... [-e EXPR | EXPR]...
 
@@ -34,7 +43,7 @@ print_usage() {
   "$pgm_name"
 }
 
-# --
+# ----------------------------------------------------------------------------
 # validate arguments
 
 if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
@@ -43,13 +52,38 @@ if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
     exit 0
 fi
 
-# --
+# ----------------------------------------------------------------------------
 # Ensure availability of Emacs
 
 EMACS=${EMACS:-emacs}
 if ! command -v "$EMACS" >/dev/null 2>&1; then
     printf -- "shen-elisp: emacs not found (set EMACS to its path)\n" >&2
     exit 1
+fi
+
+# ----------------------------------------------------------------------------
+# Check for readline support requested by the '-e repl'
+#
+# -e enables Readline editing for an explicit terminal REPL.
+use_rlwrap=0
+if [ "${1-}" = "-e" ]; then
+    if [ "$#" -ne 2 ] || [ "$2" != "repl" ]; then
+        printf -- "Usage: %s -e repl\n" "$pgm_name" >&2
+        exit 1
+    fi
+
+    if ! command -v rlwrap >/dev/null 2>&1; then
+        printf -- "%s: -e requires rlwrap\n" "$pgm_name" >&2
+        exit 1
+    fi
+
+    if ! [ -t 0 ] || ! [ -t 1 ]; then
+        printf -- "%s: -e requires terminal stdin and stdout\n" "$pgm_name" >&2
+        exit 1
+    fi
+
+    use_rlwrap=1
+    shift
 fi
 
 # ----------------------------------------------------------------------------
@@ -103,8 +137,14 @@ else
 fi
 export SHEN_ELISP_REPL_TTY
 
-exec "$EMACS" -Q --batch -L "$ROOT" \
+set -- "$EMACS" -Q --batch -L "$ROOT" \
     -l "$ROOT/shen-elisp-batch" \
     --eval '(shen/batch-main)' -- "$@"
+
+if [ "$use_rlwrap" -eq 1 ]; then
+    exec rlwrap -C shen-elisp "$@"
+else
+    exec "$@"
+fi
 
 # ----------------------------------------------------------------------------

@@ -216,6 +216,144 @@ Note: On Emacs<27.1, Emacs Lisp only supported fixed-width integers (fixnums)."
       (delete-directory dir t))))
 
 ;; ---------------------------------------------------------------------------
+;; Test shen nth
+;;
+;; Very surprisingly Shen nth uses a 1-based index, not a 0-based index
+;; like other Lisp systems (Common Lisp, Emacs Lisp...)
+;;
+;;
+(ert-deftest shen-elisp-batch-nth-one-based ()
+  "Test Shen nth indexing and errors."
+  ;; Valid indices include an element that is itself the empty list.
+  (dolist (case '(("(nth 1 [a b c])" . "a\n")
+                  ("(nth 2 [a b c])" . "b\n")
+                  ("(nth 3 [a b c])" . "c\n")
+                  ("(nth 1 [[] b])" . "[]\n")))
+    (let ((result (shen-elisp-batch-test--run
+                   (list "eval" "-e" (car case)))))
+      (should (= (car result) 0))
+      (should (equal (cdr result) (cdr case)))))
+
+  ;; Invalid indices and an empty list must signal an error.
+  (dolist (expression '("(nth 0 [a b])"
+                        "(nth -1 [a b])"
+                        "(nth 3 [a b])"
+                        "(nth 1 [])"))
+    (let ((result (shen-elisp-batch-test--run-full
+                   (list "eval" "-e" expression))))
+      (should (= (nth 0 result) 1))
+      (should (equal (nth 1 result) ""))
+      (should (string-match-p "nth applied to" (nth 2 result))))))
+;; ---------------------------------------------------------------------------
+;; Test rlwrap use over the headless shen-elisp repl.
+
+(defun shen-elisp-batch-test--wait-for (process regexp start)
+  "Wait for REGEXP in PROCESS output after START.
+Return the position after the match, or fail after 30 seconds."
+  (let ((deadline (+ (float-time) 30))
+        found)
+    (while (and (not found)
+                (process-live-p process)
+                (< (float-time) deadline))
+      (setq found
+            (with-current-buffer (process-buffer process)
+              (save-excursion
+                (goto-char start)
+                (when (re-search-forward regexp nil t)
+                  (point)))))
+      (unless found
+        (accept-process-output process 0.1)))
+    ;; Check once more in case the process exited after producing output.
+    (unless found
+      (setq found
+            (with-current-buffer (process-buffer process)
+              (save-excursion
+                (goto-char start)
+                (when (re-search-forward regexp nil t)
+                  (point))))))
+    (unless found
+      (ert-fail
+       (format "Did not find %S in process output:\n%s"
+               regexp
+               (with-current-buffer (process-buffer process)
+                 (buffer-string)))))
+    found))
+
+(ert-deftest shen-elisp-batch-rlwrap-repl ()
+  "Test Readline editing and Shen history through rlwrap."
+  (skip-unless (executable-find "rlwrap"))
+  (let* ((home (make-temp-file "shen-rlwrap-home-" t))
+         (inputrc (expand-file-name "inputrc" home))
+         (buffer (generate-new-buffer " *shen-rlwrap-test*"))
+         (default-directory shen-elisp-batch-test--root)
+         (process-environment (copy-sequence process-environment))
+         (process nil))
+    (unwind-protect
+        (progn
+          ;; Avoid the user's Readline configuration and history files.
+          (with-temp-file inputrc
+            (insert "set editing-mode emacs\n"
+                    "\"\\C-b\": backward-char\n"
+                    "\"\\C-?\": backward-delete-char\n"))
+          (setenv "HOME" home)
+          (setenv "XDG_CONFIG_HOME" home)
+          (setenv "XDG_DATA_HOME" home)
+          (setenv "INPUTRC" inputrc)
+          (setenv "TERM" "xterm")
+          (setenv "LC_ALL" "C")
+          (setenv "INSIDE_EMACS" nil)
+
+          (setq process
+                (make-process
+                 :name "shen-rlwrap-test"
+                 :buffer buffer
+                 :command (list "/bin/sh" "-c"
+                                "stty rows 24 cols 80 || exit 1; exec \"$@\""
+                                "shen-pty-test"
+                                shen-elisp-batch-test--cli "-e" "repl")
+                 :connection-type 'pty
+                 :coding 'utf-8-unix
+                 :noquery t
+                 :sentinel #'ignore))
+          ;; Do not silently test a pipe if a PTY was not allocated.
+          (should (process-tty-name process))
+
+          (let ((position
+                 (shen-elisp-batch-test--wait-for
+                  process (regexp-quote "(0-) ") 1)))
+            ;; Move before the closing parenthesis, delete 3, and insert 2.
+            (process-send-string process "(+ 1 3)\C-b\1772\n")
+            (setq position
+                  (shen-elisp-batch-test--wait-for
+                   process "\\(?:\\`\\|[^0-9.-]\\)3[\r\n]+" position))
+            (setq position
+                  (shen-elisp-batch-test--wait-for
+                   process (regexp-quote "(1-) ") position))
+
+            ;; Check Shen's history, independently of Readline history.
+            (process-send-string process "%0\n")
+            (setq position
+                  (shen-elisp-batch-test--wait-for
+                   process (regexp-quote "(+ 1 2)") position))
+            (shen-elisp-batch-test--wait-for
+             process (regexp-quote "(1-) ") position))
+
+          ;; Send EOF at an empty prompt and require a clean exit.
+          (process-send-eof process)
+          (let ((deadline (+ (float-time) 30)))
+            (while (and (process-live-p process)
+                        (< (float-time) deadline))
+              (accept-process-output process 0.1)))
+          (should-not (process-live-p process))
+          (should (eq (process-status process) 'exit))
+          (should (= (process-exit-status process) 0)))
+      (when (and process (process-live-p process))
+        (delete-process process))
+      (when (buffer-live-p buffer)
+        (kill-buffer buffer))
+      (delete-directory home t))))
+
+;; ---------------------------------------------------------------------------
 (provide 'shen-elisp-batch-test)
 
 ;;; shen-elisp-batch-test.el ends here

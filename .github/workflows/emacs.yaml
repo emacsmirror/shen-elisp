@@ -48,5 +48,11 @@ jobs:
             --eval '(setq byte-compile-error-on-warn t)' \
             -f batch-byte-compile test/test-shen-elisp-01.el
 
+      - name: Install rlwrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rlwrap
+          command -v rlwrap
+
       - name: Run ERT tests
         run: make test

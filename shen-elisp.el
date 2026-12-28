@@ -3415,7 +3415,45 @@ normalize them to the same key before hashing."
 		      (shen/occurrences V4104 (nthcdr 1 V4105))))
 	     (shen/true 0)))
 
-(defun shen/nth (I Xs) (nth I Xs))
+(defun shen/nth (V4110 V4111)
+  (ignore V4110 V4111) (cl-flet ((tail-trampoline (V4110 V4111)
+				   (ignore V4110 V4111) (shen/cond
+							 ((shen/and
+							   (shen/= 1
+								   V4110)
+							   (shen/cons?
+							    V4111))
+							  (shen/hd
+							   V4111))
+							 ((shen/cons?
+							   V4111)
+							  (vector
+							   (list
+							    (shen/-
+							     V4110 1)
+							    (nthcdr 1
+								    V4111))))
+							 (shen/true
+							  (shen/simple-error
+							   (shen/cn
+							    "nth applied to "
+							    (shen/shen.app
+							     V4110
+							     (shen/cn
+							      ", "
+							      (shen/shen.app
+							       V4111 "
+"
+							       'shen.a))
+							     'shen.a)))))))
+			 (let
+			     ((result
+			       (funcall #'tail-trampoline V4110 V4111)))
+			   (while (vectorp result)
+			     (setq result
+				   (apply #'tail-trampoline
+					  (aref result 0))))
+			   result)))
 
 (defun shen/integer? (N)
   "Shen integrality: 4.0 is an integer, 4.5 and Inf/NaN are not."

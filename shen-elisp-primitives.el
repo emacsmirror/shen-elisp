@@ -127,7 +127,9 @@
 ;;       (string-to-list "é") returns Unicode code points, whereas Shen 43.9
 ;;       expects UTF-8 bytes.
 ;;     - Remove untrack from `shen/internal/*bugfix-overrides*'
-
+;;   - Fix implementation of Shen nth: do not map it to Elisp nth because
+;;     it differs in behaviour: Shen uses a 1-based index (!), and Elisp, like
+;;     Common Lisp uses a 0-based index. That is very surprising.
 
 ;; ---------------------------------------------------------------------------
 ;;; Code
@@ -1488,7 +1490,7 @@ normalize them to the same key before hashing."
                                      (not (= (abs N) 1.0e+INF))
                                      (= N (ffloor N))))))))
         (abs . (defun shen/shen.abs (N) (abs N)))
-        (nth . (defun shen/nth (I Xs) (nth I Xs)))
+        ;; (nth . (defun shen/nth (I Xs) (nth I Xs)))
         (element? . (defun shen/element? (Element Xs)
                       (let ((SearchList Xs)
                             (Found nil))
