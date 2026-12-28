@@ -6,7 +6,7 @@
 ;; URL: https://github.com/pierre-rouleau/shen-elisp
 ;; Created   : Saturday, December 19 2026.
 ;; Version: 2.0
-;; Package-Version: 20261223.1149
+;; Package-Version: 20261227.2149
 ;; Keywords: languages, shen, elisp
 ;; Package-Requires: ((emacs "25.1"))
 ;; SPDX-License-Identifier: BSD-3-Clause
@@ -121,15 +121,20 @@ Example:
 ;; * Exposing Elisp functions to Shen with `shen-export-elisp' macro
 ;; -----------------------------------------------------------------
 
-(defmacro shen-export-elisp (shen-name elisp-fn &optional bool-return)
-  "Expose ELISP-FN to Shen as SHEN-NAME.
+(defmacro shen-export-elisp (shen-name elisp-fn &optional bool-return arity)
+  "Expose ELISP-FN to Shen as SHEN-NAME with fixed ARITY.
 If BOOL-RETURN is non-nil, convert Elisp t/nil to Shen true/false."
+  (unless (and (integerp arity) (>= arity 0))
+    (error "shen-export-elisp requires a non-negative integer ARITY"))
   (let ((prefixed (shen/internal/prefix-symbol shen-name)))
-    `(defun ,prefixed (&rest args)
-       (let ((res (apply #',elisp-fn args)))
-         ,(if bool-return
-              '(shen/internal/predicate->shen res)
-            'res)))))
+    `(progn
+       (defun ,prefixed (&rest args)
+         (let ((res (apply #',elisp-fn args)))
+           ,(if bool-return
+                '(shen/internal/predicate->shen res)
+              'res)))
+       (shen/update-lambda-table ',shen-name ,arity)
+       ',prefixed)))
 
 
 ;; * Generic Bridge: allow Shen to invoke any Elisp fruntion dynamically
@@ -143,6 +148,7 @@ In Shen: (elisp.call \"concat\" [\"Hello, \" \"Shen!\"]) → \"Hello, Shen!\"
   (let ((fn (if (stringp fn-name) (intern fn-name) fn-name)))
     (apply fn args)))
 
+(shen/update-lambda-table 'elisp.call 2)
 
 ;;; --------------------------------------------------------------------------
 (provide 'shen-elisp-ffi)

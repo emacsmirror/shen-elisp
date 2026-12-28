@@ -209,6 +209,8 @@ stdin EOF.  With no arguments, expressions are read from stdin until EOF.
 The [[./shen-elisp-ffi.el][shen-elisp-ffi.el]] file provides the ability to call an Elisp function from
 Shen and call Shen function from Elisp.
 
+*Call Elisp function from Shen:*
+
 To call an Elisp function from Shen, you can either expose the Elisp
 function with the *shen-export-elisp*, specifying the name of the Elisp
 function seen in Shen and the real ELisp function, like this:
@@ -237,6 +239,7 @@ port 2.0 ported by Pierre Rouleau
 (2-)
 #+end_src
 
+*Call Shen function from Elisp:*
 
 You can also call a Shen function from Elisp code.  The Shen function may be a
 built-in Shen function or a function you first define in the *shen/repl*.
