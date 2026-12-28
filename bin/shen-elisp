@@ -104,8 +104,6 @@ fi
 export SHEN_ELISP_REPL_TTY
 
 exec "$EMACS" -Q --batch -L "$ROOT" \
-    -l "$ROOT/shen-elisp-primitives" \
-    -l "$ROOT/shen-elisp" \
     -l "$ROOT/shen-elisp-batch" \
     --eval '(shen/batch-main)' -- "$@"
 
