@@ -223,11 +223,23 @@ Return a plist (:hush :steps).  Steps preserve the order of `-l FILE',
   (shen/batch--cleanup)
   (if shen/batch--error 1 0))
 
-(defun shen/batch--read-line ()
-  "Read one line from stdin, or return nil at EOF."
 
+(defun shen/batch--prompt (pending)
+  "Return a terminal prompt for PENDING input, or an empty string."
+  (if (not (equal (getenv "SHEN_ELISP_REPL_TTY") "1"))
+      ""
+    (if (not (string= pending ""))
+        "    "
+      (format "(%d%s) "
+              (shen/length (shen/value 'shen.*history*))
+              (if (shen/internal/shen->predicate (shen/value 'shen.*tc*))
+                  "+"
+                "-")))))
+
+(defun shen/batch--read-line (&optional prompt)
+  "Read one line from stdin, or return nil at EOF."
   (condition-case err
-      (read-from-minibuffer "")
+      (read-from-minibuffer (or prompt ""))
     (end-of-file nil)
     ;; Supports Emacs < 28: Emacs changed the signal to end-of-file in Emacs 28.
     ;; See: https://lists.libreplanet.org/archive/html/emacs-diffs/2020-08/msg00549.html
@@ -246,7 +258,7 @@ cleanly with status 0 on EOF."
   (let ((pending ""))
     (catch 'eof
       (while t
-        (let ((line (shen/batch--read-line)))
+        (let ((line (shen/batch--read-line (shen/batch--prompt pending))))
           (unless line
             (unless (string= (string-trim-right pending) "")
               (shen/batch--eval-source pending)

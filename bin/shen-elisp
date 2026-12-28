@@ -10,18 +10,103 @@
 # Set EMACS to select a specific Emacs executable.  With no arguments,
 # expressions are read from stdin until EOF (a headless REPL).
 
+# Exit immediately if any command exits with a non-zero status.
 set -e
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-EMACS=${EMACS:-emacs}
+pgm_name="${0##*/}"
+print_usage() {
+    printf -- "
+%s: command-line front end for Shen implemented in Emacs Lisp.
 
+• Usage: %s -h|--help
+
+   Print this help information.
+
+• Usage: %s --version
+
+   Print version of Shen.
+
+• Usage: %s repl
+• Usage: %s run FILE
+• Usage: %s eval [-q] [-l FILE]... [-e EXPR | EXPR]...
+
+" "$pgm_name" "$pgm_name" "$pgm_name" "$pgm_name" "$pgm_name" \
+  "$pgm_name"
+}
+
+# --
+# validate arguments
+
+if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+    print_usage
+    # help requested explicitly: no error.
+    exit 0
+fi
+
+# --
+# Ensure availability of Emacs
+
+EMACS=${EMACS:-emacs}
 if ! command -v "$EMACS" >/dev/null 2>&1; then
-    echo "shen-elisp: emacs not found (set EMACS to its path)" >&2
+    printf -- "shen-elisp: emacs not found (set EMACS to its path)\n" >&2
     exit 1
 fi
+
+# ----------------------------------------------------------------------------
+# Identify the directory holding the script.
+# - Support for symlinks to the script location and invocation without directory
+#   element (as if it was on PATH)
+# - Store the name of this directory inside the ROOT variable.
+
+script_path="$0"
+case "$script_path" in
+    */*) ;;
+    *)   script_path=$(command -v -- "$script_path" 2>/dev/null) || script_path="$0" ;;
+esac
+
+# Resolve symlinks on the script file itself (POSIX-compliant)
+while [ -L "$script_path" ]; do
+    script_dir=$(CDPATH='' cd -P -- "${script_path%/*}" && pwd -P)
+    # Extract target after " -> " from ls -ld
+    link_target=$(ls -ld -- "$script_path" 2>/dev/null)
+    link_target="${link_target#* -> }"
+    case "$link_target" in
+        /*) script_path="$link_target" ;;
+        *)  script_path="$script_dir/$link_target" ;;
+    esac
+done
+
+case "$script_path" in
+    */*) script_dir="${script_path%/*}" ;;
+    *)   script_dir="." ;;
+esac
+script_dir=$(CDPATH='' cd -P -- "$script_dir" && pwd -P)
+parent_dir="${script_dir%/*}"
+[ -z "$parent_dir" ] && parent_dir="/"
+ROOT="$parent_dir"
+
+# ----------------------------------------------------------------------------
+# Identify location of the shen-elisp files.
+# The files may be stored in the ROOT directory but may also be stored
+# elsewhere if the shen-elisp package was installed and if the Git repo has
+# not been cloned.
+# TODO
+
+# ----------------------------------------------------------------------------
+# Proceed
+
+# Activate the Shen prompt.
+if [ -t 0 ] && [ -t 1 ]; then
+    SHEN_ELISP_REPL_TTY=1
+else
+    SHEN_ELISP_REPL_TTY=0
+fi
+export SHEN_ELISP_REPL_TTY
 
 exec "$EMACS" -Q --batch -L "$ROOT" \
     -l "$ROOT/shen-elisp-primitives" \
     -l "$ROOT/shen-elisp" \
     -l "$ROOT/shen-elisp-batch" \
     --eval '(shen/batch-main)' -- "$@"
+
+# ----------------------------------------------------------------------------
