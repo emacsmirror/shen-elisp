@@ -202,29 +202,50 @@ while leaving file streams writable.  ~repl~ exits cleanly with status 0 at
 stdin EOF.  With no arguments, expressions are read from stdin until EOF.
 
 *Note:* Standard installation methods do not install the
-[[bin/shen-elisp][bin/shen-elisp]] script.
+[[bin/shen-elisp][bin/shen-elisp]] script.  The script and the Shen Emacs Lisp
+libraries must come from the same revision.
 
-The script loads ~shen-elisp-primitives~, ~shen-elisp~, and
-~shen-elisp-batch~ from the parent of its own directory. Install these
-Emacs Lisp files first, then place the script in a ~bin~ subdirectory
-of that directory. Use a script and Lisp files from the same revision.
+The script looks for ~shen-elisp-batch~ in this order:
 
-For example, if you used ~make install~ to install the Lisp files in
-~$HOME/.emacs.d/utils~, download the script from ~master~ as follows:
+1. In ~SHEN_ELISP_DIR~, if that variable is set to a non-empty absolute
+   directory path.
+2. In the parent directory of the resolved script location.  A Git clone
+   has this layout.
+3. In Emacs ~load-path~, after package activation.  In this case only,
+   if ~SHEN_ELISP_INIT~ is set, the script loads that init file before
+   activating packages and searching ~load-path~.
+
+The selected installation must also provide the compatible Shen runtime
+libraries.  The script starts Emacs with ~-Q --batch~.  It does not load
+your normal init file unless you set ~SHEN_ELISP_INIT~ and the first two
+locations do not provide the batch library.  An init file or package
+autoload can change batch output or fail in batch mode.
+
+You can run the script directly from a clone.  You can also invoke it
+through a symbolic link.  For example, from the root of a clone:
 
 #+begin_src shell
-  mkdir -p "$HOME/.emacs.d/utils/bin"
-  wget -O "$HOME/.emacs.d/utils/bin/shen-elisp" \
-    https://raw.githubusercontent.com/pierre-rouleau/shen-elisp/refs/heads/master/bin/shen-elisp
-  chmod +x "$HOME/.emacs.d/utils/bin/shen-elisp"
-  "$HOME/.emacs.d/utils/bin/shen-elisp" --version
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$PWD/bin/shen-elisp" "$HOME/.local/bin/shen-elisp"
+  "$HOME/.local/bin/shen-elisp" eval -e '(+ 40 2)'
 #+end_src
 
-This example assumes that the installed Lisp files also come from
-~master~. For another revision, download the script from that revision.
+To use a separately installed set of Lisp files, you can download the
+script and set ~SHEN_ELISP_DIR~.  For example:
 
-Alternatively, use ~bin/shen-elisp~ directly from a repository clone.
-The clone preserves the required directory layout.
+#+begin_src shell
+  mkdir -p "$HOME/.local/bin"
+  wget -O "$HOME/.local/bin/shen-elisp" \
+    https://raw.githubusercontent.com/pierre-rouleau/shen-elisp/refs/heads/master/bin/shen-elisp
+  chmod +x "$HOME/.local/bin/shen-elisp"
+  export SHEN_ELISP_DIR="$HOME/.emacs.d/utils"
+  "$HOME/.local/bin/shen-elisp" eval -e '(+ 40 2)'
+#+end_src
+
+This example requires the Lisp files in ~$HOME/.emacs.d/utils~ to come
+from the same revision as the downloaded script.  For a reproducible
+installation, use the same commit ID instead of ~master~ for both.
+
 
 * Shen/Elisp FFI
 :PROPERTIES:
