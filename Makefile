@@ -3,7 +3,7 @@
 # Purpose   : Build shen-elisp control.
 # Created   : Thursday, December 17 2026.
 # Author    : Pierre Rouleau <prouleau001@gmail.com>
-# Time-stamp: <2026-12-24 15:06:21 EST, updated by Pierre Rouleau>
+# Time-stamp: <2026-12-27 19:37:01 EST, updated by Pierre Rouleau>
 # ----------------------------------------------------------------------------
 # Description
 # -----------
@@ -194,13 +194,17 @@ test/test-shen-elisp-repl.elc: test/test-shen-elisp-repl.el shen-elisp-repl.elc
 test/shen-elisp-io-test.elc: test/shen-elisp-io-test.el shen-elisp.elc
 	$(BATCH) -l shen-elisp.elc $(WARN_FLAGS) -f batch-byte-compile "$<" || { status=$$?; rm -f "$@"; exit $$status; }
 
+test/shen-elisp-ffi-test.elc: test/shen-elisp-ffi-test.el shen-elisp.elc
+	$(BATCH) -l shen-elisp.elc $(WARN_FLAGS) -f batch-byte-compile "$<" || { status=$$?; rm -f "$@"; exit $$status; }
+
 test/shen-elisp-batch-test.elc: test/shen-elisp-batch-test.el shen-elisp-batch.elc
 	$(BATCH) -l shen-elisp-batch.elc $(WARN_FLAGS) -f batch-byte-compile "$<" || { status=$$?; rm -f "$@"; exit $$status; }
 
-test: test/test-shen-elisp-repl.elc test/shen-elisp-io-test.elc test/shen-elisp-batch-test.elc ## Run the ERT tests
+test: test/test-shen-elisp-01.elc test/test-shen-elisp-repl.elc test/shen-elisp-io-test.elc test/shen-elisp-ffi-test.elc test/shen-elisp-batch-test.elc ## Run the ERT tests
 	$(BATCH) -l shen-elisp-primitives.el -l test/test-shen-elisp-01.el \
 		-l test/test-shen-elisp-repl.elc \
 		-l test/shen-elisp-io-test.elc \
+		-l test/shen-elisp-ffi-test.elc \
 		-l test/shen-elisp-batch-test.elc \
 		-f ert-run-tests-batch-and-exit
 
