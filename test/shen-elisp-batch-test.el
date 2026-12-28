@@ -15,6 +15,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'shen-elisp-batch)
 
 (defconst shen-elisp-batch-test--root
   (expand-file-name ".." (file-name-directory load-file-name)))
@@ -214,6 +215,77 @@ Note: On Emacs<27.1, Emacs Lisp only supported fixed-width integers (fixnums)."
                    (list "eval" "-e" set-expr "-l" file))
                   '(0 . "41\n"))))
       (delete-directory dir t))))
+
+(ert-deftest shen-elisp-batch-type-checking ()
+  ;; Check the flag between forms in one source string.
+  (let ((result
+         (shen-elisp-batch-test--run-full
+          '("eval" "-e" "(tc +) (if true 1 \"bad\")"))))
+    (should (= (nth 0 result) 1))
+    (should (string-match-p "type error" (nth 2 result))))
+
+  ;; Check the flag between separate command-line steps.
+  (let ((result
+         (shen-elisp-batch-test--run-full
+          '("eval" "-e" "(tc +)" "-e" "(if true 1 \"bad\")"))))
+    (should (= (nth 0 result) 1))
+    (should (string-match-p "type error" (nth 2 result))))
+
+  (should
+   (equal (shen-elisp-batch-test--run
+           '("eval" "-e" "(tc +) (+ 1 2)"))
+          '(0 . "3\n")))
+
+  ;; Turning checking off affects the next form.
+  (should
+   (equal (shen-elisp-batch-test--run
+           '("eval" "-e" "(tc +) (tc -) (if true 1 \"bad\")"))
+          '(0 . "1\n"))))
+
+(ert-deftest shen-elisp-batch-type-checking-file ()
+  (let* ((dir (make-temp-file "shen-elisp-batch-" t))
+         (file (expand-file-name "bad.shen" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "(tc +)\n(if true 1 \"bad\")\n"))
+          (dolist (args (list (list "run" file)
+                              (list "eval" "-l" file)))
+            (let ((result (shen-elisp-batch-test--run-full args)))
+              (should (= (nth 0 result) 1))
+              (should (string-match-p "type error" (nth 2 result))))))
+      (delete-directory dir t))))
+
+(ert-deftest shen-elisp-batch-delimiter-scanner ()
+  (should (shen/batch--input-incomplete-p "[1"))
+  (should (shen/batch--input-incomplete-p "([1"))
+  (should-not (shen/batch--input-incomplete-p "[1 2]"))
+  (should-not (shen/batch--input-incomplete-p "([)]"))
+  (should-not (shen/batch--input-incomplete-p "]"))
+  ;; Brackets inside strings and comments do not open a list.
+  (should-not (shen/batch--input-incomplete-p "\"[\""))
+  (should-not (shen/batch--input-incomplete-p "\\* [ *\\")))
+
+(ert-deftest shen-elisp-batch-repl-lists-and-values ()
+  (let* ((dir (make-temp-file "shen-elisp-batch-" t))
+         (input (expand-file-name "input.txt" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file input
+            (insert "[1 2]\n")
+            (insert "[1\n2]\n")
+            (insert "(+ 1 2) (+ 3 4)\n")
+            (insert "(do (output \"a\") 1) (do (output \"b\") 2)\n"))
+          (should
+           (equal (shen-elisp-batch-test--run '("repl") input)
+                  '(0 . "[1 2]\n[1 2]\n3\n7\na\n1\nb\n2\n"))))
+      (delete-directory dir t))))
+
+(ert-deftest shen-elisp-batch-eval-keeps-last-value ()
+  (should
+   (equal (shen-elisp-batch-test--run
+           '("eval" "-e" "(+ 1 2) (+ 3 4)"))
+          '(0 . "7\n"))))
 
 ;; ---------------------------------------------------------------------------
 (provide 'shen-elisp-batch-test)
