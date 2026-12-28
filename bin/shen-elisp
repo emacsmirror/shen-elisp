@@ -120,15 +120,6 @@ parent_dir="${script_dir%/*}"
 ROOT="$parent_dir"
 
 # ----------------------------------------------------------------------------
-# Identify location of the shen-elisp files.
-# The files may be stored in the ROOT directory but may also be stored
-# elsewhere if the shen-elisp package was installed and if the Git repo has
-# not been cloned.
-# TODO
-
-# ----------------------------------------------------------------------------
-# Proceed
-
 # Activate the Shen prompt.
 if [ -t 0 ] && [ -t 1 ]; then
     SHEN_ELISP_REPL_TTY=1
@@ -137,9 +128,68 @@ else
 fi
 export SHEN_ELISP_REPL_TTY
 
-set -- "$EMACS" -Q --batch -L "$ROOT" \
-    -l "$ROOT/shen-elisp-batch" \
-    --eval '(shen/batch-main)' -- "$@"
+# Proceed
+# Identify location of the shen-elisp files.
+# The files may be stored in the ROOT directory but may also be stored
+# elsewhere if the shen-elisp package was installed and if the Git repo has
+# not been cloned.
+# Selection order:
+# 1. Explicit directory.
+# 2. Directory adjacent to the launcher.
+# 3. Emacs load-path, after optional init and package activation.
+if [ -n "${SHEN_ELISP_DIR:-}" ]; then
+    case "$SHEN_ELISP_DIR" in
+        /*) ;;
+        *)
+            printf '%s\n' \
+                "$pgm_name: SHEN_ELISP_DIR must be an absolute path" >&2
+            exit 1
+            ;;
+    esac
+
+    if [ ! -r "$SHEN_ELISP_DIR/shen-elisp-batch.el" ] &&
+       [ ! -r "$SHEN_ELISP_DIR/shen-elisp-batch.elc" ]; then
+        printf '%s\n' \
+            "$pgm_name: shen-elisp-batch not found in SHEN_ELISP_DIR" >&2
+        exit 1
+    fi
+
+    set -- "$EMACS" -Q --batch -L "$SHEN_ELISP_DIR" \
+        -l "$SHEN_ELISP_DIR/shen-elisp-batch" \
+        --eval '(shen/batch-main)' -- "$@"
+
+elif [ -r "$ROOT/shen-elisp-batch.el" ] ||
+     [ -r "$ROOT/shen-elisp-batch.elc" ]; then
+    set -- "$EMACS" -Q --batch -L "$ROOT" \
+        -l "$ROOT/shen-elisp-batch" \
+        --eval '(shen/batch-main)' -- "$@"
+
+else
+    set -- "$EMACS" -Q --batch \
+        --eval '
+(progn
+  ;; Optional: let the user configure load-path and package-user-dir.
+  (let ((init (getenv "SHEN_ELISP_INIT")))
+    (when (and init (not (equal init "")))
+      (load (expand-file-name init) nil t t)))
+
+  ;; Activate packages installed through package.el.
+  (require (quote package))
+  (package-initialize)
+
+  (let ((library (locate-library "shen-elisp-batch")))
+    (unless library
+      (error "shen-elisp-batch not found; set SHEN_ELISP_DIR"))
+    ;; Keep the other Shen libraries beside the selected batch library.
+    (add-to-list (quote load-path) (file-name-directory library))
+    (load library nil t t))
+
+  (shen/batch-main))' -- "$@"
+fi
+
+# set -- "$EMACS" -Q --batch -L "$ROOT" \
+#     -l "$ROOT/shen-elisp-batch" \
+#     --eval '(shen/batch-main)' -- "$@"
 
 if [ "$use_rlwrap" -eq 1 ]; then
     exec rlwrap -C shen-elisp "$@"
