@@ -10,18 +10,191 @@
 # Set EMACS to select a specific Emacs executable.  With no arguments,
 # expressions are read from stdin until EOF (a headless REPL).
 
+# Exit immediately if any command exits with a non-zero status.
 set -e
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-EMACS=${EMACS:-emacs}
+pgm_name="${0##*/}"
+print_usage() {
+    printf -- "
+%s: command-line front end for Shen implemented in Emacs Lisp.
 
+• Usage: %s -h|--help
+
+   Print this help information.
+
+• Usage: %s --version
+
+   Print version of Shen.
+
+• Usage: %s [-e] repl
+
+   Run an interactive Shen REPL implemented in Emacs Lisp.
+   The REPL supports the full Shen REPL history management.
+
+   - With the optional -e switch specified, the REPL is executed under
+     the control of rlwrap if it is available.  This provides
+     readline editing capabilities such as Ctrl-A to move to the
+     beginning of the line, Ctrl-E to the end of the line, etc...
+
+• Usage: %s run FILE
+• Usage: %s eval [-q] [-l FILE]... [-e EXPR | EXPR]...
+
+" "$pgm_name" "$pgm_name" "$pgm_name" "$pgm_name" "$pgm_name" \
+  "$pgm_name"
+}
+
+# ----------------------------------------------------------------------------
+# validate arguments
+
+if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+    print_usage
+    # help requested explicitly: no error.
+    exit 0
+fi
+
+# ----------------------------------------------------------------------------
+# Ensure availability of Emacs
+
+EMACS=${EMACS:-emacs}
 if ! command -v "$EMACS" >/dev/null 2>&1; then
-    echo "shen-elisp: emacs not found (set EMACS to its path)" >&2
+    printf -- "shen-elisp: emacs not found (set EMACS to its path)\n" >&2
     exit 1
 fi
 
-exec "$EMACS" -Q --batch -L "$ROOT" \
-    -l "$ROOT/shen-elisp-primitives" \
-    -l "$ROOT/shen-elisp" \
-    -l "$ROOT/shen-elisp-batch" \
-    --eval '(shen/batch-main)' -- "$@"
+# ----------------------------------------------------------------------------
+# Check for readline support requested by the '-e repl'
+#
+# -e enables Readline editing for an explicit terminal REPL.
+use_rlwrap=0
+if [ "${1-}" = "-e" ]; then
+    if [ "$#" -ne 2 ] || [ "$2" != "repl" ]; then
+        printf -- "Usage: %s -e repl\n" "$pgm_name" >&2
+        exit 1
+    fi
+
+    if ! command -v rlwrap >/dev/null 2>&1; then
+        printf -- "%s: -e requires rlwrap\n" "$pgm_name" >&2
+        exit 1
+    fi
+
+    if ! [ -t 0 ] || ! [ -t 1 ]; then
+        printf -- "%s: -e requires terminal stdin and stdout\n" "$pgm_name" >&2
+        exit 1
+    fi
+
+    use_rlwrap=1
+    shift
+fi
+
+# ----------------------------------------------------------------------------
+# Identify the directory holding the script.
+# - Support for symlinks to the script location and invocation without directory
+#   element (as if it was on PATH)
+# - Store the name of this directory inside the ROOT variable.
+
+script_path="$0"
+case "$script_path" in
+    */*) ;;
+    *)   script_path=$(command -v -- "$script_path" 2>/dev/null) || script_path="$0" ;;
+esac
+
+# Resolve symlinks on the script file itself (POSIX-compliant)
+while [ -L "$script_path" ]; do
+    script_dir=$(CDPATH='' cd -P -- "${script_path%/*}" && pwd -P)
+    # Extract target after " -> " from ls -ld
+    link_target=$(ls -ld -- "$script_path" 2>/dev/null)
+    link_target="${link_target#* -> }"
+    case "$link_target" in
+        /*) script_path="$link_target" ;;
+        *)  script_path="$script_dir/$link_target" ;;
+    esac
+done
+
+case "$script_path" in
+    */*) script_dir="${script_path%/*}" ;;
+    *)   script_dir="." ;;
+esac
+script_dir=$(CDPATH='' cd -P -- "$script_dir" && pwd -P)
+parent_dir="${script_dir%/*}"
+[ -z "$parent_dir" ] && parent_dir="/"
+ROOT="$parent_dir"
+
+# ----------------------------------------------------------------------------
+# Activate the Shen prompt.
+if [ -t 0 ] && [ -t 1 ]; then
+    SHEN_ELISP_REPL_TTY=1
+else
+    SHEN_ELISP_REPL_TTY=0
+fi
+export SHEN_ELISP_REPL_TTY
+
+# Proceed
+# Identify location of the shen-elisp files.
+# The files may be stored in the ROOT directory but may also be stored
+# elsewhere if the shen-elisp package was installed and if the Git repo has
+# not been cloned.
+# Selection order:
+# 1. Explicit directory.
+# 2. Directory adjacent to the launcher.
+# 3. Emacs load-path, after optional init and package activation.
+if [ -n "${SHEN_ELISP_DIR:-}" ]; then
+    case "$SHEN_ELISP_DIR" in
+        /*) ;;
+        *)
+            printf '%s\n' \
+                "$pgm_name: SHEN_ELISP_DIR must be an absolute path" >&2
+            exit 1
+            ;;
+    esac
+
+    if [ ! -r "$SHEN_ELISP_DIR/shen-elisp-batch.el" ] &&
+       [ ! -r "$SHEN_ELISP_DIR/shen-elisp-batch.elc" ]; then
+        printf '%s\n' \
+            "$pgm_name: shen-elisp-batch not found in SHEN_ELISP_DIR" >&2
+        exit 1
+    fi
+
+    set -- "$EMACS" -Q --batch -L "$SHEN_ELISP_DIR" \
+        -l "$SHEN_ELISP_DIR/shen-elisp-batch" \
+        --eval '(shen/batch-main)' -- "$@"
+
+elif [ -r "$ROOT/shen-elisp-batch.el" ] ||
+     [ -r "$ROOT/shen-elisp-batch.elc" ]; then
+    set -- "$EMACS" -Q --batch -L "$ROOT" \
+        -l "$ROOT/shen-elisp-batch" \
+        --eval '(shen/batch-main)' -- "$@"
+
+else
+    set -- "$EMACS" -Q --batch \
+        --eval '
+(progn
+  ;; Optional: let the user configure load-path and package-user-dir.
+  (let ((init (getenv "SHEN_ELISP_INIT")))
+    (when (and init (not (equal init "")))
+      (load (expand-file-name init) nil t t)))
+
+  ;; Activate packages installed through package.el.
+  (require (quote package))
+  (package-initialize)
+
+  (let ((library (locate-library "shen-elisp-batch")))
+    (unless library
+      (error "shen-elisp-batch not found; set SHEN_ELISP_DIR"))
+    ;; Keep the other Shen libraries beside the selected batch library.
+    (add-to-list (quote load-path) (file-name-directory library))
+    (load library nil t t))
+
+  (shen/batch-main))' -- "$@"
+fi
+
+# set -- "$EMACS" -Q --batch -L "$ROOT" \
+#     -l "$ROOT/shen-elisp-batch" \
+#     --eval '(shen/batch-main)' -- "$@"
+
+if [ "$use_rlwrap" -eq 1 ]; then
+    exec rlwrap -C shen-elisp "$@"
+else
+    exec "$@"
+fi
+
+# ----------------------------------------------------------------------------

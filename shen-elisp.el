@@ -3415,7 +3415,19 @@ normalize them to the same key before hashing."
 		      (shen/occurrences V4104 (nthcdr 1 V4105))))
 	     (shen/true 0)))
 
-(defun shen/nth (I Xs) (nth I Xs))
+(defun shen/nth (I Xs)
+  "Return the one-based element I of Xs."
+  (while (and (consp Xs) (not (shen/internal/= 1 I)))
+    (setq I (shen/- I 1) Xs (cdr Xs)))
+  (if (consp Xs) (car Xs)
+    (shen/simple-error (shen/cn "nth applied to " (shen/shen.app I
+								 (shen/cn
+								  ", "
+								  (shen/shen.app
+								   Xs "
+"
+								   'shen.a))
+								 'shen.a)))))
 
 (defun shen/integer? (N)
   "Shen integrality: 4.0 is an integer, 4.5 and Inf/NaN are not."

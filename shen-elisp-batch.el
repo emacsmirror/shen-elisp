@@ -223,11 +223,23 @@ Return a plist (:hush :steps).  Steps preserve the order of `-l FILE',
   (shen/batch--cleanup)
   (if shen/batch--error 1 0))
 
-(defun shen/batch--read-line ()
-  "Read one line from stdin, or return nil at EOF."
 
+(defun shen/batch--prompt (pending)
+  "Return a terminal prompt for PENDING input, or an empty string."
+  (if (not (equal (getenv "SHEN_ELISP_REPL_TTY") "1"))
+      ""
+    (if (not (string= pending ""))
+        "    "
+      (format "(%d%s) "
+              (shen/length (shen/value 'shen.*history*))
+              (if (shen/internal/shen->predicate (shen/value 'shen.*tc*))
+                  "+"
+                "-")))))
+
+(defun shen/batch--read-line (&optional prompt)
+  "Read one line from stdin, or return nil at EOF."
   (condition-case err
-      (read-from-minibuffer "")
+      (read-from-minibuffer (or prompt ""))
     (end-of-file nil)
     ;; Supports Emacs < 28: Emacs changed the signal to end-of-file in Emacs 28.
     ;; See: https://lists.libreplanet.org/archive/html/emacs-diffs/2020-08/msg00549.html
@@ -269,6 +281,70 @@ cleanly with status 0 on EOF."
   (shen/batch--cleanup)
   (if shen/batch--error 1 0))
 
+(defun shen/batch--interactive-eval (input)
+  "Evaluate INPUT through Shen's normal REPL evaluator."
+  (let ((previous-input (shen/value '*stinput*))
+        (diagnostic nil))
+    (unwind-protect
+        (condition-case err
+            (progn
+              (shen/shen.initialise_environment)
+              (shen/set '*stinput* (vector (append input '(10))))
+              (let ((original-read-from-minibuffer
+                     (symbol-function 'read-from-minibuffer)))
+                (cl-letf (((symbol-function 'read-from-minibuffer)
+                           (lambda (&rest args)
+                             (shen/batch--flush-output)
+                             (apply original-read-from-minibuffer args))))
+                  (shen/shen.read-evaluate-print))))
+          ;; History inspection, such as %0, uses an empty Shen error
+          ;; to return to the prompt.
+          (shen/error
+           (setq diagnostic (nth 1 err)))
+          (quit
+           (setq diagnostic "Interrupted"))
+          (error
+           (setq diagnostic (error-message-string err))))
+      (shen/set '*stinput* previous-input)
+      (shen/batch--flush-output))
+
+    (when shen/batch--needs-newline
+      (terpri)
+      (setq shen/batch--needs-newline nil))
+    (when (and (stringp diagnostic)
+               (not (string= diagnostic "")))
+      (princ (concat diagnostic "\n")))))
+
+(defun shen/batch-interactive-repl ()
+  "Run a terminal REPL using Shen's normal history handling."
+  ;; This also loads the overlays used by `shen/repl'.
+  (require 'shen-elisp-repl)            ; use `shen/repl-input-incomplete-p'
+  (declare-function shen/repl-input-incomplete-p "shen-elisp-repl")
+  (shen/batch--init nil)
+  (unwind-protect
+      (progn
+        (shen/set 'shen.*history* nil)
+        (shen/set 'shen.*tc* 'false)
+        (let ((pending "")
+              line)
+          (while (setq line
+                       (shen/batch--read-line
+                        (shen/batch--prompt pending)))
+            (setq pending
+                  (if (string= pending "")
+                      line
+                    (concat pending "\n" line)))
+            (cond
+             ((string= (string-trim-right pending) "")
+              (setq pending ""))
+             ((not (shen/repl-input-incomplete-p pending))
+              (shen/batch--interactive-eval pending)
+              (setq pending ""))))
+          (unless (string= (string-trim-right pending) "")
+            (shen/batch--interactive-eval pending)))
+        0)
+    (shen/batch--cleanup)))
+
 (defun shen/batch-main ()
   "Dispatch the command line in `command-line-args-left' and exit."
   (let ((args command-line-args-left))
@@ -278,16 +354,25 @@ cleanly with status 0 on EOF."
       (setq args (cdr args)))
     (condition-case err
         (cond
+         ;;
+         ((and (equal args '("repl"))
+               (equal (getenv "SHEN_ELISP_REPL_TTY") "1"))
+          (kill-emacs (shen/batch-interactive-repl)))
+         ;;
          ((or (null args) (equal (car args) "repl"))
           (kill-emacs (shen/batch-repl)))
+         ;;
          ((member (car args) '("--version" "-V" "version"))
           (princ (format "%s\n" (shen/batch--format-value
-                                (shen/batch-eval-source "(version)"))))
+                                 (shen/batch-eval-source "(version)"))))
           (kill-emacs 0))
+         ;;
          ((string= (car args) "eval")
           (kill-emacs (shen/batch-eval (cdr args))))
+         ;;
          ((string= (car args) "run")
           (kill-emacs (shen/batch-run (cdr args))))
+         ;;
          (t
           (shen/batch--princ-stderr (format "Unknown command: %s" (car args)))
           (kill-emacs 1)))

@@ -86,7 +86,7 @@ This is a continuation check, not a full Shen syntax check."
         (cond
          ;; A line comment can also occur inside a block comment.
          (line-comment
-          (when (memq char '(?\n ?\r))
+          (when (memq char '(?\n ?\r ?\t))
             (setq line-comment nil)))
          ((> block-depth 0)
           (cond
