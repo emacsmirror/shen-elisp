@@ -2,7 +2,7 @@
 
 ;; Created   : Friday, December 18 2026.
 ;; Author    : Pierre Rouleau <prouleau001@gmail.com>
-;; Time-stamp: <2026-12-23 11:08:21 EST, updated by Pierre Rouleau>
+;; Time-stamp: <2026-12-28 17:56:26 EST, updated by Pierre Rouleau>
 
 ;;; --------------------------------------------------------------------------
 ;;; Commentary:
@@ -85,6 +85,27 @@
       (if was-output-bound
           (set output-storage old-output)
         (makunbound output-storage)))))
+
+(ert-deftest shen-repl-comment-terminators ()
+  "Recognize Shen line-comment terminators in continuation checks."
+  (dolist (terminator '("\t" "\n" "\r"))
+    (should-not
+     (shen/repl-input-incomplete-p
+      (concat "(+ 1 \\\\ ignored )" terminator "2)"))))
+
+  ;; The closing parenthesis inside the comment must not close the form.
+  (should
+   (shen/repl-input-incomplete-p "(+ 1 \\\\ ignored )\t2"))
+
+  ;; A line comment inside a block comment also ends at a tab.
+  (should-not
+   (shen/repl-input-incomplete-p
+    "(+ 1 \\* \\\\ ignored\t*\\ 2)"))
+
+  ;; A block-comment terminator inside the line comment is ignored.
+  (should
+   (shen/repl-input-incomplete-p
+    "(+ 1 \\* \\\\ ignored *\\\t2)")))
 
 ;;; --------------------------------------------------------------------------
 (provide 'test-shen-elisp-repl)

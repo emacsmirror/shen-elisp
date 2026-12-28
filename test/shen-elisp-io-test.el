@@ -117,6 +117,15 @@ Emacs `buffer-read-only' signal instead."
                       rel-name))))
         (should (equal read-res '(65 "B" "C" "é" "")))))))
 
+;; ---------------------------------------------------------------------------
+(ert-deftest shen-elisp-test-nth-returns-vectors ()
+  "Return vector elements without treating them as continuations."
+  (dolist (value (list (vector nil)
+                       (vector '(1 nil))
+                       (vector)))
+    (should (eq value (shen/nth 1 (list value))))
+    (should (eq value (shen/nth 2 (list 'first value))))))
+
 ;;; --------------------------------------------------------------------------
 (provide 'shen-elisp-io-test)
 

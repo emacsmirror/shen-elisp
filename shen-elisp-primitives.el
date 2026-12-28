@@ -1491,6 +1491,21 @@ normalize them to the same key before hashing."
                                      (= N (ffloor N))))))))
         (abs . (defun shen/shen.abs (N) (abs N)))
         ;; (nth . (defun shen/nth (I Xs) (nth I Xs)))
+        (nth . (defun shen/nth (I Xs)
+         "Return the one-based element I of Xs."
+         (while (and (consp Xs)
+                     (not (shen/internal/= 1 I)))
+           (setq I (shen/- I 1)
+                 Xs (cdr Xs)))
+         (if (consp Xs)
+             (car Xs)
+           (shen/simple-error
+            (shen/cn
+             "nth applied to "
+             (shen/shen.app
+              I
+              (shen/cn ", " (shen/shen.app Xs "\n" 'shen.a))
+              'shen.a))))))
         (element? . (defun shen/element? (Element Xs)
                       (let ((SearchList Xs)
                             (Found nil))

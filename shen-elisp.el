@@ -3415,45 +3415,19 @@ normalize them to the same key before hashing."
 		      (shen/occurrences V4104 (nthcdr 1 V4105))))
 	     (shen/true 0)))
 
-(defun shen/nth (V4110 V4111)
-  (ignore V4110 V4111) (cl-flet ((tail-trampoline (V4110 V4111)
-				   (ignore V4110 V4111) (shen/cond
-							 ((shen/and
-							   (shen/= 1
-								   V4110)
-							   (shen/cons?
-							    V4111))
-							  (shen/hd
-							   V4111))
-							 ((shen/cons?
-							   V4111)
-							  (vector
-							   (list
-							    (shen/-
-							     V4110 1)
-							    (nthcdr 1
-								    V4111))))
-							 (shen/true
-							  (shen/simple-error
-							   (shen/cn
-							    "nth applied to "
-							    (shen/shen.app
-							     V4110
-							     (shen/cn
-							      ", "
-							      (shen/shen.app
-							       V4111 "
+(defun shen/nth (I Xs)
+  "Return the one-based element I of Xs."
+  (while (and (consp Xs) (not (shen/internal/= 1 I)))
+    (setq I (shen/- I 1) Xs (cdr Xs)))
+  (if (consp Xs) (car Xs)
+    (shen/simple-error (shen/cn "nth applied to " (shen/shen.app I
+								 (shen/cn
+								  ", "
+								  (shen/shen.app
+								   Xs "
 "
-							       'shen.a))
-							     'shen.a)))))))
-			 (let
-			     ((result
-			       (funcall #'tail-trampoline V4110 V4111)))
-			   (while (vectorp result)
-			     (setq result
-				   (apply #'tail-trampoline
-					  (aref result 0))))
-			   result)))
+								   'shen.a))
+								 'shen.a)))))
 
 (defun shen/integer? (N)
   "Shen integrality: 4.0 is an integer, 4.5 and Inf/NaN are not."

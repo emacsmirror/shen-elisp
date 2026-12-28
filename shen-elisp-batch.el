@@ -32,7 +32,6 @@
 
 (require 'subr-x)
 (require 'shen-elisp-primitives)
-(require 'shen-elisp-repl)     ; use `shen/repl-input-incomplete-p'
 (require 'shen-elisp)
 
 (defvar shen/batch--output-buffer nil
@@ -259,7 +258,7 @@ cleanly with status 0 on EOF."
   (let ((pending ""))
     (catch 'eof
       (while t
-        (let ((line (shen/batch--read-line (shen/batch--prompt pending))))
+        (let ((line (shen/batch--read-line)))
           (unless line
             (unless (string= (string-trim-right pending) "")
               (shen/batch--eval-source pending)
@@ -291,7 +290,13 @@ cleanly with status 0 on EOF."
             (progn
               (shen/shen.initialise_environment)
               (shen/set '*stinput* (vector (append input '(10))))
-              (shen/shen.read-evaluate-print))
+              (let ((original-read-from-minibuffer
+                     (symbol-function 'read-from-minibuffer)))
+                (cl-letf (((symbol-function 'read-from-minibuffer)
+                           (lambda (&rest args)
+                             (shen/batch--flush-output)
+                             (apply original-read-from-minibuffer args))))
+                  (shen/shen.read-evaluate-print))))
           ;; History inspection, such as %0, uses an empty Shen error
           ;; to return to the prompt.
           (shen/error
@@ -313,7 +318,8 @@ cleanly with status 0 on EOF."
 (defun shen/batch-interactive-repl ()
   "Run a terminal REPL using Shen's normal history handling."
   ;; This also loads the overlays used by `shen/repl'.
-  (require 'shen-elisp-repl)
+  (require 'shen-elisp-repl)            ; use `shen/repl-input-incomplete-p'
+  (declare-function shen/repl-input-incomplete-p "shen-elisp-repl")
   (shen/batch--init nil)
   (unwind-protect
       (progn
