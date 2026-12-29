@@ -87,15 +87,43 @@ When HUSH is non-nil, set Shen's `*hush*' flag to `true', else `false'."
     (kill-buffer shen/batch--output-buffer))
   (setq shen/batch--output-buffer nil))
 
-(defun shen/batch-eval-source (source)
+(defun shen/batch--eval-typed-form (form expected-type)
+  "Type-check FORM against EXPECTED-TYPE, then evaluate and return its value."
+  (let ((types (shen/shen.typetable form)))
+    (condition-case err
+        (progn
+          (shen/shen.assumetypes types)
+          (when (eq (shen/shen.typecheck form expected-type) 'false)
+            (shen/shen.type-error))
+          (shen/eval-kl (shen/shen.shen->kl form)))
+      (error
+       (shen/shen.unwind-types err types)))))
+
+(defun shen/batch-eval-source (source &optional print-values)
   "Evaluate Shen source string SOURCE and return the last value.
 Uses Shen's own reader and compiler so macros, type declarations and
-`define' forms behave exactly as they do in the REPL."
+`define' forms behave as they do in the REPL.  When `shen.*tc*' is `true',
+type-check each form before evaluation.  When PRINT-VALUES is non-nil,
+print each form's value after its output."
   (let ((forms (shen/read-from-string source)))
     (setq shen/batch--had-forms (consp forms))
-    (dolist (form forms)
-      (setq shen/batch--last-value
-            (shen/eval-kl (shen/shen.shen->kl form)))))
+    (while forms
+      (let* ((form (pop forms))
+             (checking (eq (shen/value 'shen.*tc*) 'true))
+             (expected-type 'A))
+        (when (and checking
+                   (consp forms)
+                   (consp (cdr forms))
+                   (eq (car forms) (shen/intern ":")))
+          (setq expected-type (cadr forms)
+                forms (cddr forms)))
+        (setq shen/batch--last-value
+              (if checking
+                  (shen/batch--eval-typed-form form expected-type)
+                (shen/eval-kl (shen/shen.shen->kl form))))
+        (when print-values
+          (shen/batch--flush-output)
+          (shen/batch--print-value shen/batch--last-value)))))
   shen/batch--last-value)
 
 (defun shen/batch--princ-stderr (text)
@@ -104,10 +132,11 @@ In batch mode `message' writes to stderr; in an interactive session it
 writes to the echo area."
   (message "%s" (replace-regexp-in-string "\n+\\'" "" text)))
 
-(defun shen/batch--eval-source (source)
-  "Evaluate SOURCE, recording any error in `shen/batch--error'."
+(defun shen/batch--eval-source (source &optional print-values)
+  "Evaluate SOURCE, recording any error in `shen/batch--error'.
+When PRINT-VALUES is non-nil, print each successful form's value."
   (condition-case err
-      (shen/batch-eval-source source)
+      (shen/batch-eval-source source print-values)
     (error
      (setq shen/batch--error err)
      (shen/batch--flush-output)
@@ -136,13 +165,14 @@ writes to the echo area."
   (princ (format "%s\n" (shen/batch--format-value value))))
 
 (defun shen/batch--input-incomplete-p (input)
-  "Return non-nil if INPUT has unclosed parens, strings or block comments."
+  "Return non-nil if INPUT has an unfinished delimiter, string or comment."
   (let ((len (length input))
         (i 0)
-        (depth 0)
+        (stack nil)
         (comment-depth 0)
-        (in-string nil))
-    (while (< i len)
+        (in-string nil)
+        (invalid nil))
+    (while (and (< i len) (not invalid))
       (let ((ch (aref input i))
             (next (and (< (1+ i) len) (aref input (1+ i)))))
         (cond
@@ -165,10 +195,17 @@ writes to the echo area."
                 i (1+ i)))
          ((> comment-depth 0) nil)
          ((= ch ?\") (setq in-string t))
-         ((= ch ?\() (setq depth (1+ depth)))
-         ((= ch ?\)) (setq depth (max 0 (1- depth))))))
+         ((memq ch '(?\( ?\[))
+          (push ch stack))
+         ((memq ch '(?\) ?\]))
+          (if (eq (car stack) (if (= ch ?\)) ?\( ?\[))
+              (pop stack)
+            ;; Submit mismatches to the reader.
+            (setq invalid t)))))
       (setq i (1+ i)))
-    (or in-string (> comment-depth 0) (> depth 0))))
+    (and (not invalid)
+         (or stack in-string (> comment-depth 0))
+         t)))
 
 (defun shen/batch--parse-args (args)
   "Parse ARGS for the `eval' command.
@@ -199,15 +236,18 @@ Return a plist (:hush :steps).  Steps preserve the order of `-l FILE',
          (print-value nil)
          (last-expr-value nil))
     (shen/batch--init hush)
-    (dolist (step (plist-get opts :steps))
-      (shen/batch--eval-source
-       (if (eq (car step) 'load)
-           (shen/batch--read-file (cdr step))
-         (cdr step)))
-      (shen/batch--flush-output)
-      (when (eq (car step) 'expr)
-        (setq print-value shen/batch--had-forms
-              last-expr-value shen/batch--last-value)))
+    (catch 'shen/batch-stop
+      (dolist (step (plist-get opts :steps))
+        (shen/batch--eval-source
+         (if (eq (car step) 'load)
+             (shen/batch--read-file (cdr step))
+           (cdr step)))
+        (shen/batch--flush-output)
+        (when shen/batch--error
+          (throw 'shen/batch-stop nil))
+        (when (eq (car step) 'expr)
+          (setq print-value shen/batch--had-forms
+                last-expr-value shen/batch--last-value))))
     (when (and print-value (not shen/batch--error))
       (shen/batch--print-value last-expr-value))
     (shen/batch--cleanup)
@@ -261,23 +301,19 @@ cleanly with status 0 on EOF."
         (let ((line (shen/batch--read-line)))
           (unless line
             (unless (string= (string-trim-right pending) "")
-              (shen/batch--eval-source pending)
-              (shen/batch--flush-output)
-              (when (and shen/batch--had-forms (not shen/batch--error))
-                (shen/batch--print-value shen/batch--last-value)))
+              (shen/batch--eval-source pending t)
+              (shen/batch--flush-output))
             (throw 'eof nil))
           (setq pending (if (string= pending "") line (concat pending "\n" line)))
           (cond
            ((string= (string-trim-right pending) "")
             (setq pending ""))
            ((not (shen/batch--input-incomplete-p pending))
-            (shen/batch--eval-source pending)
+            (shen/batch--eval-source pending t)
             (setq pending "")
             (shen/batch--flush-output)
             (when shen/batch--error
-              (throw 'eof t))
-            (when shen/batch--had-forms
-              (shen/batch--print-value shen/batch--last-value))))))))
+              (throw 'eof t))))))))
   (shen/batch--cleanup)
   (if shen/batch--error 1 0))
 
